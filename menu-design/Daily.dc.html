@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yardstyle — Daily Orders</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&amp;family=Work+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBF7EE}
+a{color:#1E4A2C}a:hover{color:#123020}
+</style>
+</helmet>
+<div style="width: 816px; height: 1056px; box-sizing: border-box; background: #FBF7EE; color: #1A1A17; font-family: 'Work Sans', sans-serif; display: flex; flex-direction: column; position: relative; overflow: hidden">
+  <div style="height: 14px; display: flex">
+    <div style="flex: 1; background: {{green}}"></div>
+    <div style="flex: 1; background: {{gold}}"></div>
+    <div style="flex: 1; background: #141413"></div>
+  </div>
+  <div style="padding: 56px 72px 0 72px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+    <p style="margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; color: {{green}}">Authentic Jamaican Cooking</p>
+    <h1 style="margin: 0; font-family: 'Alfa Slab One', serif; font-weight: 400; font-size: 96px; line-height: 1; color: {{green}}; letter-spacing: 0.02em">YARDSTYLE</h1>
+    <div style="display: flex; align-items: center; gap: 16px; margin-top: 6px">
+      <div style="width: 64px; height: 3px; background: {{gold}}"></div>
+      <h2 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: 0.24em; text-transform: uppercase">Daily Orders</h2>
+      <div style="width: 64px; height: 3px; background: {{gold}}"></div>
+    </div>
+  </div>
+
+  <div style="flex: 1; padding: 48px 72px 0 72px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 56px; row-gap: 40px; align-content: start">
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h3 style="margin: 0; font-family: 'Alfa Slab One', serif; font-weight: 400; font-size: 28px; color: {{green}}; border-bottom: 2px solid #1A1A17; padding-bottom: 8px">Roast &amp; Saltfish</h3>
+      <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 19px; font-weight: 500">
+        <li>Roast Yam &amp; Saltfish</li>
+        <li>Roast Breadfruit &amp; Saltfish</li>
+        <li>Whole Roast Breadfruit</li>
+      </ul>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h3 style="margin: 0; font-family: 'Alfa Slab One', serif; font-weight: 400; font-size: 28px; color: {{green}}; border-bottom: 2px solid #1A1A17; padding-bottom: 8px">Soup</h3>
+      <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 19px; font-weight: 500">
+        <li>Red Pea Soup <span style="font-weight: 400; font-style: italic; color: #4A4A44">with cow skin</span></li>
+      </ul>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h3 style="margin: 0; font-family: 'Alfa Slab One', serif; font-weight: 400; font-size: 28px; color: {{green}}; border-bottom: 2px solid #1A1A17; padding-bottom: 8px">From the Sea</h3>
+      <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 19px; font-weight: 500">
+        <li>Pepper Shrimp</li>
+        <li>Escovitch Parrot Fish</li>
+        <li>Escovitch Snapper</li>
+      </ul>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <h3 style="margin: 0; font-family: 'Alfa Slab One', serif; font-weight: 400; font-size: 28px; color: {{green}}; border-bottom: 2px solid #1A1A17; padding-bottom: 8px">Jamaican Land Crab</h3>
+      <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 19px; font-weight: 500">
+        <li>Curry Land Crab</li>
+        <li>Boiled Land Crab</li>
+      </ul>
+    </section>
+
+    <section style="grid-column: 1 / span 2; display: flex; flex-direction: column; gap: 14px">
+      <h3 style="margin: 0; font-family: 'Alfa Slab One', serif; font-weight: 400; font-size: 28px; color: {{green}}; border-bottom: 2px solid #1A1A17; padding-bottom: 8px">Sides</h3>
+      <ul style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 40px; row-gap: 12px; font-size: 19px; font-weight: 500">
+        <li>Bammy</li>
+        <li>Festival</li>
+        <li>Boiled Corn</li>
+      </ul>
+    </section>
+  </div>
+
+  <div style="margin: 0 72px 48px 72px; padding: 22px 28px; background: {{green}}; color: #FBF7EE; display: flex; justify-content: space-between; align-items: center; gap: 24px">
+    <p style="margin: 0; font-size: 17px; font-weight: 600">Fresh daily · Call ahead to order</p>
+    <p style="margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap">Call [YOUR PHONE]</p>
+  </div>
+  <div style="height: 14px; display: flex">
+    <div style="flex: 1; background: {{green}}"></div>
+    <div style="flex: 1; background: {{gold}}"></div>
+    <div style="flex: 1; background: #141413"></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"green":{"editor":"color","default":"#1E4A2C"},"gold":{"editor":"color","default":"#E0A526"},"$preview":{"width":816,"height":1056}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { green: this.props.green ?? '#1E4A2C', gold: this.props.gold ?? '#E0A526' };
+  }
+}
+</script>
+</body>
+</html>
