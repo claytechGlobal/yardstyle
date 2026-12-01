@@ -321,44 +321,142 @@ const ADMIN_ACTS = new Set(["admin-tab","admin-tab-add","orders-for","add-stop",
   "ask-flyer-del","flyer-del"]);
 const ADMIN_FORMS = new Set(["stop-form","biz-form","price-form","flyer-form"]);
 
-/* ---------- capabilities ---------- */
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.has("admin")) {
+    if (q.get("admin") === "0") localStorage.removeItem("ys:admin");
+    else localStorage.setItem("ys:admin", "1");
+    history.replaceState({}, "", location.pathname + location.hash);
+  }
+})();
+
+function makeLocalDb() {
+  const KEY = "ys:docs";
+  const readAll = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; } };
+  const writeAll = all => localStorage.setItem(KEY, JSON.stringify(all));
+  const colListeners = {};
+  const docListeners = {};
+  const emitDoc = path => {
+    const all = readAll();
+    const data = all[path];
+    const snap = data === undefined
+      ? { exists: false, data: () => null, id: path.split("/").pop(), metadata: { fromCache: false } }
+      : { exists: true, data: () => ({ ...data }), id: path.split("/").pop(), metadata: { fromCache: false } };
+    (docListeners[path] || []).forEach(cb => cb(snap));
+  };
+  const emitCol = name => {
+    const all = readAll();
+    const prefix = name + "/";
+    const docs = Object.keys(all).filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes("/"))
+      .map(k => ({ id: k.slice(prefix.length), data: () => ({ ...all[k] }) }));
+    (colListeners[name] || []).forEach(cb => cb({ docs, metadata: { fromCache: false } }));
+  };
+  const touch = path => {
+    emitDoc(path);
+    if (path.startsWith("stops/")) emitCol("stops");
+    if (path.startsWith("flyers/")) emitCol("flyers");
+    if (path.startsWith("orders/")) emitCol("orders");
+  };
+  const docApi = path => ({
+    onSnapshot(cb, err) {
+      (docListeners[path] ||= []).push(cb);
+      try { emitDoc(path); } catch (e) { err && err(e); }
+    },
+    async set(data) { const all = readAll(); all[path] = data; writeAll(all); touch(path); },
+    async update(data) { const all = readAll(); all[path] = { ...(all[path] || {}), ...data }; writeAll(all); touch(path); },
+    async delete() { const all = readAll(); delete all[path]; writeAll(all); touch(path); }
+  });
+  return {
+    collection(name) {
+      return {
+        onSnapshot(cb, err) {
+          (colListeners[name] ||= []).push(cb);
+          try { emitCol(name); } catch (e) { err && err(e); }
+        },
+        doc(id) { return docApi(name + "/" + id); }
+      };
+    },
+    doc(path) { return docApi(path); }
+  };
+}
+function makeLocalAssets() {
+  return {
+    async upload(file) {
+      const id = "a_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const dataUrl = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      localStorage.setItem("ys:asset:" + id, dataUrl);
+      return { id };
+    },
+    async delete(id) { localStorage.removeItem("ys:asset:" + id); }
+  };
+}
+function makeLocalUser() {
+  return {
+    async canEdit() { return localStorage.getItem("ys:admin") === "1"; },
+    async id() {
+      let id = localStorage.getItem("ys:uid");
+      if (!id) { id = "u_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem("ys:uid", id); }
+      return id;
+    },
+    async can() { return true; }
+  };
+}
+
 (async () => {
   try {
-    const [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
-    S.db = db; S.user = user;
+    let db = null, user = null, assets = null;
+    if (typeof claude !== "undefined" && claude.use) {
+      try {
+        [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
+        if (user) {
+          try { if (await user.canEdit()) assets = await claude.use("assets"); } catch (e) { assets = null; }
+        }
+      } catch (e) { db = null; user = null; }
+    }
+    if (!db) {
+      db = makeLocalDb();
+      user = makeLocalUser();
+      assets = makeLocalAssets();
+    }
+    S.db = db; S.user = user; S.assets = assets;
     if (user) {
       S.isAdmin = !!(await user.canEdit());
-      if (S.isAdmin) { try { S.assets = await claude.use("assets"); } catch(e) { S.assets = null; } }
+      if (S.isAdmin && !S.assets) { try { S.assets = assets || (typeof claude !== "undefined" ? await claude.use("assets") : null); } catch (e) { S.assets = assets; } }
       S.uid = await user.id();
       const c = await user.can("data.write");
-      S.canWrite = c; // true / false / null
+      S.canWrite = c;
     }
-    if (!db) { S.loadNote = "The pop-up schedule can't load in this view. Make sure you're signed in."; S.stopsLoaded = true; render(); return; }
-    let timer = setTimeout(()=>{ if(!S.stopsLoaded){ S.loadNote="The schedule is taking a while to load — it may be out of date."; render(); } }, 10000);
+    S.loadNote = "";
+    let timer = setTimeout(() => { if (!S.stopsLoaded) { S.loadNote = "The schedule is taking a while to load — it may be out of date."; render(); } }, 10000);
     db.collection("stops").onSnapshot(snap => {
-      S.stops = snap.docs.map(d=>({id:d.id, ...d.data()}));
-      if(!snap.metadata.fromCache){ clearTimeout(timer); S.loadNote=""; }
+      S.stops = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (!snap.metadata.fromCache) { clearTimeout(timer); S.loadNote = ""; }
       S.stopsLoaded = true; render();
     }, e => { clearTimeout(timer); S.stopsLoaded = true; S.loadNote = "The schedule couldn't be loaded right now."; render(); });
     db.doc("config/settings").onSnapshot(d => {
       const v = d.exists ? d.data() : {};
-      S.settings = {prices:{...(v.prices||{})}, hidden:{...(v.hidden||{})}, soldout:{...(v.soldout||{})}, phone:v.phone||"", note:v.note||""};
+      S.settings = { prices: { ...(v.prices || {}) }, hidden: { ...(v.hidden || {}) }, soldout: { ...(v.soldout || {}) }, phone: v.phone || "", note: v.note || "" };
       render();
-    }, ()=>{});
+    }, () => {});
     db.collection("flyers").onSnapshot(snap => {
-      S.flyers = snap.docs.map(d=>({id:d.id, ...d.data()})); render();
-    }, ()=>{});
+      S.flyers = snap.docs.map(d => ({ id: d.id, ...d.data() })); render();
+    }, () => {});
     if (S.uid) {
-      db.doc("orders/"+S.uid).onSnapshot(d => {
-        S.myOrders = d.exists ? [...(d.data().orders||[])] : []; render();
-      }, ()=>{});
+      db.doc("orders/" + S.uid).onSnapshot(d => {
+        S.myOrders = d.exists ? [...(d.data().orders || [])] : []; render();
+      }, () => {});
     }
     if (S.isAdmin) {
       db.collection("orders").onSnapshot(snap => {
-        S.allOrders = snap.docs.map(d=>({uid:d.id, orders:[...(d.data().orders||[])]})); render();
-      }, ()=>{});
+        S.allOrders = snap.docs.map(d => ({ uid: d.id, orders: [...(d.data().orders || [])] })); render();
+      }, () => {});
     }
-  } catch(e) { S.loadNote = "The schedule couldn't be loaded right now."; S.stopsLoaded = true; render(); }
+  } catch (e) { S.loadNote = "The schedule couldn't be loaded right now."; S.stopsLoaded = true; render(); }
 })();
 
 /* ---------- render ---------- */
@@ -395,7 +493,11 @@ function stopCard(s, withOrder=true){
   </article>`;
 }
 
-const photoUrl = id => "/_blob/" + encodeURIComponent(id);
+const photoUrl = id => {
+  if (!id) return "";
+  try { const u = localStorage.getItem("ys:asset:" + id); if (u) return u; } catch (e) {}
+  return "/_blob/" + encodeURIComponent(id);
+};
 function photosHtml(s){
   const ps = (s.photos||[]).filter(Boolean);
   if (!ps.length) return "";
