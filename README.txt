@@ -17,12 +17,14 @@ menu-design/
 
 IMPORTANT
 - Saving data (pop-up locations, photos, flyers, prices, availability, orders)
-  and the admin-only Manage section only work on the Claude-hosted link:
-  https://claude.ai/artifact/CeBY1vywXCUTT3ytMCvke7
-- Opened anywhere else, the page shows the design, menu and calendar layout,
-  but the calendar is empty and orders are not saved. To run it on your own
-  website, a developer needs to connect it to a database (e.g. Firebase or
-  Supabase) and file storage for photos/flyers, replacing the claude.use("db"),
-  claude.use("user") and claude.use("assets") calls in index.html.
-- Your saved data (locations, flyers, orders) lives in the Claude-hosted site's
-  database, not in these files.
+  and the admin-only Manage section now work on your own website
+  (https://www.yardstylefoodtour.com/): data is stored in the private
+  claytechGlobal/yardstyle-data GitHub repo through the serverless api/
+  functions. See SETUP.md for the two environment variables that switch
+  this on (one-time setup).
+- Until that setup is done the site runs in preview mode: the Manage tab
+  works, but changes are saved only in that browser and orders don't reach
+  the owner.
+- The site still falls back to the same behavior when opened as a plain
+  local file (no server): design, menu and calendar layout show, but no
+  data is shared.

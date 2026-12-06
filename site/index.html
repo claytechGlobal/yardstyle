@@ -284,11 +284,11 @@ function itemStatus(id, stop){
 /* ---------- state ---------- */
 const today = new Date(); today.setHours(0,0,0,0);
 const S = {
-  db:null, user:null, uid:null, isAdmin:false, canWrite:null,
+  db:null, user:null, uid:null, isAdmin:false, canWrite:null, remote:false,
   stops:[], stopsLoaded:false, loadNote:"",
   settings:{prices:{}, hidden:{}, soldout:{}, phone:"", note:""}, flyers:[], menuStopId:null,
   myOrders:[], allOrders:[],
-  cart:{}, form:{name:"",phone:"",pickup:"",notes:""}, orderStopId:"",
+  cart:{}, form:{name:"",phone:"",pickup:"",notes:"",adminpw:""}, orderStopId:"",
   month:new Date(today.getFullYear(), today.getMonth(), 1), selDate:null,
   lastOrder:null, err:"", busy:false,
   adminTab:"overview", editStop:null, confirmDel:null, adminStopFilter:"", adminStatusFilter:"", priceDraft:null, bizDraft:null, flyerDraft:null, saveMsg:"", lightbox:null
@@ -313,8 +313,7 @@ const newId = () => Date.now().toString(36)+Math.random().toString(36).slice(2,6
 const orderTotal = items => { let t=0, all=true; for(const [id,q] of Object.entries(items||{})){ const p=price(id); if(p==null) all=false; else t+=p*q; } return {t, all}; };
 function view(){
   const h=(location.hash||"").slice(1);
-  if (h==="admin" && !S.isAdmin) return "calendar";   // Manage is for the owner/editors only
-  return VIEWS.some(v=>v[0]===h) ? h : "calendar";
+  return VIEWS.some(v=>v[0]===h) ? h : "calendar";   /* Manage shows a sign-in when opened by a non-admin */
 }
 const ADMIN_ACTS = new Set(["admin-tab","admin-tab-add","orders-for","add-stop","edit-stop","cancel-edit","ask-del-stop","del-stop",
   "photo-remove","photo-left","smenu-all","smenu-none","set-status","all-available","flyer-add","flyer-cancel","flyer-toggle",
@@ -326,6 +325,7 @@ const ADMIN_FORMS = new Set(["stop-form","biz-form","price-form","flyer-form"]);
   if (q.has("admin")) {
     if (q.get("admin") === "0") localStorage.removeItem("ys:admin");
     else localStorage.setItem("ys:admin", "1");
+    if (!location.hash) location.hash = "admin";
     history.replaceState({}, "", location.pathname + location.hash);
   }
 })();
@@ -407,6 +407,149 @@ function makeLocalUser() {
   };
 }
 
+/* ---------- shared site backend (GitHub + Vercel functions) ----------
+   Same db/user/assets interface as the local shims above, but data is
+   stored server-side so the owner's changes reach every customer and
+   customer orders reach the owner's Manage section.                    */
+function makeRemoteDb() {
+  const colListeners = {};
+  const docListeners = {};
+  let docs = {}, loaded = false, started = false, fetching = false, pending = false;
+  const uidKey = () => { try { return localStorage.getItem("ys:uid") || ""; } catch (e) { return ""; } };
+  const pwKey = () => { try { return localStorage.getItem("ys:adminpw") || ""; } catch (e) { return ""; } };
+
+  function snapDoc(path) {
+    const data = docs[path];
+    return data === undefined
+      ? { exists: false, data: () => null, id: path.split("/").pop(), metadata: { fromCache: false } }
+      : { exists: true, data: () => ({ ...(data && typeof data === "object" ? data : {}) }), id: path.split("/").pop(), metadata: { fromCache: false } };
+  }
+  function emitAll() {
+    loaded = true;
+    for (const name of Object.keys(colListeners)) {
+      const prefix = name + "/";
+      const list = Object.keys(docs).filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes("/"))
+        .map(k => ({ id: k.slice(prefix.length), data: () => ({ ...(docs[k] || {}) }) }));
+      (colListeners[name] || []).forEach(cb => cb({ docs: list, metadata: { fromCache: false } }));
+    }
+    for (const path of Object.keys(docListeners)) {
+      (docListeners[path] || []).forEach(cb => cb(snapDoc(path)));
+    }
+  }
+  async function refresh() {
+    if (fetching) { pending = true; return; }
+    fetching = true;
+    try {
+      const qs = new URLSearchParams();
+      if (uidKey()) qs.set("uid", uidKey());
+      if (pwKey()) qs.set("password", pwKey());
+      const r = await fetch("/api/data?" + qs.toString(), { cache: "no-store" });
+      if (r.status === 401) {
+        localStorage.removeItem("ys:adminpw");
+        window.dispatchEvent(new CustomEvent("ys-admin", { detail: { admin: false, reason: "bad_password" } }));
+      } else if (r.ok) {
+        const j = await r.json();
+        if (j && j.ok) { docs = j.docs || {}; emitAll(); }
+      }
+    } catch (e) { /* offline — keep last known data */ }
+    fetching = false;
+    if (pending) { pending = false; setTimeout(refresh, 300); }
+  }
+  async function writeDoc(path, op, data) {
+    const body = { path, op, data };
+    const p = pwKey(); if (p) body.password = p;
+    const r = await fetch("/api/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (r.status === 401) {
+      localStorage.removeItem("ys:adminpw");
+      window.dispatchEvent(new CustomEvent("ys-admin", { detail: { admin: false, reason: "bad_password" } }));
+      const err = new Error("wrong_password"); err.code = "permission"; throw err;
+    }
+    if (!r.ok) throw new Error("write_failed");
+    await refresh();
+  }
+  function start() {
+    if (started) return;
+    started = true;
+    refresh();
+    setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 20000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+  }
+  const docApi = path => ({
+    onSnapshot(cb, err) {
+      (docListeners[path] ||= []).push(cb);
+      if (loaded) { try { cb(snapDoc(path)); } catch (e) { err && err(e); } }
+      start();
+    },
+    async set(data) { await writeDoc(path, "set", data); },
+    async update(data) { await writeDoc(path, "update", data); },
+    async delete() { await writeDoc(path, "delete", null); }
+  });
+  return {
+    collection(name) {
+      return {
+        onSnapshot(cb, err) {
+          (colListeners[name] ||= []).push(cb);
+          start();
+        },
+        doc(id) { return docApi(name + "/" + id); }
+      };
+    },
+    doc(path) { return docApi(path); },
+    _refresh: refresh
+  };
+}
+function makeRemoteUser() {
+  return {
+    async canEdit() {
+      const pw = localStorage.getItem("ys:adminpw");
+      if (!pw) return false;
+      try {
+        const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw }) });
+        return r.ok;
+      } catch (e) { return false; }
+    },
+    async id() {
+      let id = localStorage.getItem("ys:uid");
+      if (!id) { id = "u_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem("ys:uid", id); }
+      return id;
+    },
+    async can() { return true; }
+  };
+}
+function makeRemoteAssets() {
+  return {
+    async upload(file) {
+      const r = await fetch("/api/upload", {
+        method: "POST",
+        headers: {
+          "x-ys-password": localStorage.getItem("ys:adminpw") || "",
+          "x-ys-filename": encodeURIComponent(file.name || "file"),
+          "Content-Type": file.type || "application/octet-stream"
+        },
+        body: file
+      });
+      if (!r.ok) throw new Error("upload_failed");
+      const j = await r.json();
+      return { id: j.id };
+    },
+    async delete(id) {
+      const p = String(id || "").replace(/[^A-Za-z0-9_.-]/g, "");
+      if (!p) return;
+      try {
+        await fetch("/api/write", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: "assets/" + p, op: "delete", password: localStorage.getItem("ys:adminpw") || "" })
+        });
+      } catch (e) {}
+    }
+  };
+}
+
 (async () => {
   try {
     let db = null, user = null, assets = null;
@@ -417,6 +560,23 @@ function makeLocalUser() {
           try { if (await user.canEdit()) assets = await claude.use("assets"); } catch (e) { assets = null; }
         }
       } catch (e) { db = null; user = null; }
+    }
+    if (!db) {
+      /* Try this site's shared data backend (api/ functions). When it
+         isn't configured yet (no GH_TOKEN on Vercel), fall back to the
+         browser-local database so the site still works. */
+      try {
+        const r = await fetch("/api/data", { cache: "no-store" });
+        if (r.ok) {
+          const j = await r.json();
+          if (j && j.ok) {
+            db = makeRemoteDb();
+            user = makeRemoteUser();
+            assets = makeRemoteAssets();
+            S.remote = true;
+          }
+        }
+      } catch (e) {}
     }
     if (!db) {
       db = makeLocalDb();
@@ -451,7 +611,9 @@ function makeLocalUser() {
         S.myOrders = d.exists ? [...(d.data().orders || [])] : []; render();
       }, () => {});
     }
-    if (S.isAdmin) {
+    {
+      /* always registered: the shared backend only fills this for the
+         signed-in owner, so a later sign-in starts showing orders */
       db.collection("orders").onSnapshot(snap => {
         S.allOrders = snap.docs.map(d => ({ uid: d.id, orders: [...(d.data().orders || [])] })); render();
       }, () => {});
@@ -462,7 +624,7 @@ function makeLocalUser() {
 /* ---------- render ---------- */
 function renderNav(){
   const v = view();
-  document.getElementById("nav").innerHTML = VIEWS.filter(([id])=>id!=="admin"||S.isAdmin)
+  document.getElementById("nav").innerHTML = VIEWS
     .map(([id,label])=>`<a href="#${id}" ${v===id?'aria-current="page"':''}>${label}</a>`).join("");
 }
 function render(){
@@ -470,7 +632,7 @@ function render(){
   const v = view();
   const el = document.getElementById("app");
   const active = document.activeElement; const activeId = active && active.id; const selStart = active && active.selectionStart;
-  el.innerHTML = (v==="menu" ? renderMenuPage() : v==="order" ? renderOrder() : v==="my-orders" ? renderMyOrders() : v==="admin" && S.isAdmin ? renderAdmin() : renderCalendar()) + renderLightbox();
+  el.innerHTML = (v==="menu" ? renderMenuPage() : v==="order" ? renderOrder() : v==="my-orders" ? renderMyOrders() : v==="admin" ? renderAdmin() : renderCalendar()) + renderLightbox();
   if (activeId) { const n=document.getElementById(activeId); if(n){ n.focus(); try{ if(selStart!=null) n.setSelectionRange(selStart,selStart);}catch(e){} } }
 }
 
@@ -495,6 +657,7 @@ function stopCard(s, withOrder=true){
 
 const photoUrl = id => {
   if (!id) return "";
+  if (S.remote) return "/api/asset?id=" + encodeURIComponent(id);
   try { const u = localStorage.getItem("ys:asset:" + id); if (u) return u; } catch (e) {}
   return "/_blob/" + encodeURIComponent(id);
 };
@@ -711,6 +874,7 @@ function renderMyOrders(){
 /* ---------- admin ---------- */
 const ADMIN_TABS = [["overview","Overview"],["orders","Orders"],["stops","Locations"],["flyers","Flyers"],["menu","Menu & Prices"]];
 function renderAdmin(){
+  if (!S.isAdmin) return renderAdminGate();
   const newCount = allFlatOrders().filter(o=>o.status==="new").length;
   const head = `<h2>Manage</h2><div class="tabs2" role="group" aria-label="Manage sections">${ADMIN_TABS.map(([id,l])=>`<button data-act="admin-tab" data-id="${id}" aria-pressed="${S.adminTab===id}">${l}${id==="orders"&&newCount?` <span class="badge">${newCount}</span>`:""}</button>`).join("")}</div>`;
   const body = S.adminTab==="orders" ? renderAdminOrders() : S.adminTab==="menu" ? renderAdminMenu()
@@ -718,6 +882,23 @@ function renderAdmin(){
   return head + body;
 }
 function allFlatOrders(){ const flat=[]; S.allOrders.forEach(u=>u.orders.forEach(o=>flat.push({...o,_uid:u.uid}))); return flat; }
+function renderAdminGate(){
+  return `<h2>Manage</h2>
+    <section class="card" style="max-width:460px">
+      ${S.remote ? `
+      <h3>Owner sign-in</h3>
+      <p class="muted" style="margin:0 0 8px">Enter the admin password to manage locations, the menu, flyers and orders.</p>
+      <form id="admin-login" novalidate>
+        <label for="a-pw">Admin password</label>
+        <input id="a-pw" type="password" data-field="adminpw" autocomplete="current-password" value="${esc(S.form.adminpw)}" required>
+        ${S.err?`<p class="err" role="alert">${esc(S.err)}</p>`:""}
+        <div class="row" style="margin-top:12px"><button class="btn" type="submit" ${S.busy?"disabled":""}>${S.busy?"Checking…":"Sign in"}</button></div>
+      </form>` : `
+      <h3>Manage — preview mode</h3>
+      <p class="muted" style="margin:0 0 10px">This site isn't connected to the shared data backend yet, so changes made here are saved <strong>only in this browser</strong> and won't show for customers. Order data also won't reach the owner.</p>
+      <p style="margin:0"><button class="btn" data-act="local-admin">Use Manage on this device</button></p>`}
+    </section>`;
+}
 function settingsBody(patch){ const s=S.settings; return {prices:s.prices||{}, hidden:s.hidden||{}, soldout:s.soldout||{}, phone:s.phone||"", note:s.note||"", ...patch}; }
 async function saveSettings(patch){ await S.db.doc("config/settings").set(settingsBody(patch)); }
 
@@ -930,6 +1111,13 @@ function updateSavebar(){
 }
 /* ---------- events ---------- */
 window.addEventListener("hashchange", ()=>{ S.err=""; S.confirmDel=null; render(); window.scrollTo(0,0); });
+window.addEventListener("ys-admin", ev => {
+  if (ev.detail && ev.detail.admin === false) {
+    S.isAdmin = false;
+    if ((location.hash||"").slice(1) === "admin") S.err = "Your admin password stopped working — please sign in again.";
+    render();
+  }
+});
 
 document.addEventListener("click", async ev => {
   const b = ev.target.closest("[data-act]"); if(!b) return;
@@ -948,6 +1136,7 @@ document.addEventListener("click", async ev => {
     catch(e){ msg.textContent="Couldn't copy automatically — select the text above and copy it."; }
   }
   else if (act==="confirm-clear"){ S.confirmDel=null; render(); }
+  else if (act==="local-admin"){ localStorage.setItem("ys:admin","1"); S.isAdmin=true; render(); }
   else if (act==="ask-cancel-mine"){ S.confirmDel="mine:"+id; render(); }
   else if (act==="cancel-mine"){
     const next = S.myOrders.map(o=>o.id===id?{...o,status:"cancelled"}:o);
@@ -1011,15 +1200,17 @@ document.addEventListener("change", async ev => {
   }
   if (t.dataset.flyerfile && S.flyerDraft && S.assets && t.files[0]){
     const file = t.files[0]; S.err=""; S.uploading="1"; render();
+    if (file.size > 4*1024*1024){ S.uploading=null; S.err="That file is over 4 MB — please choose a smaller image or PDF."; render(); return; }
     try {
       const isPdf = file.type==="application/pdf";
       const r = await S.assets.upload(isPdf ? file : await shrinkImage(file));
       if (S.flyerDraft){ S.flyerDraft.assetId=r.id; S.flyerDraft.type=isPdf?"pdf":"image"; if(!S.flyerDraft.title) S.flyerDraft.title=file.name.replace(/\.[^.]+$/,""); }
-    } catch(e){ S.err="That file couldn't upload. Try a JPG, PNG or PDF under 20 MB."; }
+    } catch(e){ S.err="That file couldn't upload. Try a JPG, PNG or PDF under 4 MB."; }
     S.uploading=null; render();
   }
   if (t.dataset.photos && S.editStop && S.assets){
-    const files = [...t.files]; S.photoErr="";
+    const files = [...t.files].filter(f => f.size <= 4*1024*1024); S.photoErr="";
+    if (files.length < t.files.length) S.photoErr = "One or more photos were over 4 MB and were skipped.";
     for (let k=0; k<files.length; k++){
       S.uploading = `${k+1} of ${files.length}`; render();
       try {
@@ -1041,6 +1232,23 @@ document.addEventListener("submit", async ev => {
   ev.preventDefault();
   const f = ev.target;
   if (ADMIN_FORMS.has(f.id) && !S.isAdmin) return;
+  if (f.id==="admin-login"){
+    S.err="";
+    const pw = (S.form.adminpw||"").trim();
+    if (!pw){ S.err="Please enter the admin password."; render(); return; }
+    S.busy=true; render();
+    try {
+      const r = await fetch("/api/auth", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({password:pw}) });
+      if (r.ok){
+        localStorage.setItem("ys:adminpw", pw);
+        S.isAdmin = true; S.err="";
+        if (S.db && S.db._refresh) await S.db._refresh();
+      } else {
+        S.err = r.status===401 ? "That password didn't work. Try again." : "Couldn't reach the sign-in right now. Try again.";
+      }
+    } catch(e){ S.err="Couldn't reach the sign-in right now. Try again."; }
+    S.busy=false; render();
+  }
   if (f.id==="order-form"){
     S.err="";
     const items = Object.fromEntries(Object.entries(S.cart).filter(([id,q])=>q>0 && itemStatus(id, stopById(S.orderStopId))==="available"));
